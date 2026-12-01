@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -14,6 +15,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+
+import { buscarContextoChatbot } from '../database/database';
 
 // ==========================================
 // CORES
@@ -35,8 +38,7 @@ const C = {
 // CONEXÃO COM O BACKEND
 // ==========================================
 
-// Substitua pelo IPv4 do notebook.
-const API_URL = 'http://192.168.1.5:3000/chat';
+const API_URL = 'http://10.154.20.14:3000/chat';
 
 // ==========================================
 // TELA PRINCIPAL
@@ -57,8 +59,40 @@ export default function Chatbot() {
 
   const [texto, setTexto] = useState('');
   const [carregando, setCarregando] = useState(false);
+  const [tecladoVisivel, setTecladoVisivel] = useState(false);
 
   const scrollRef = useRef(null);
+
+  // ==========================================
+  // MONITORAR TECLADO
+  // ==========================================
+
+  useEffect(() => {
+    const eventoMostrar =
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+
+    const eventoOcultar =
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const mostrar = Keyboard.addListener(eventoMostrar, () => {
+      setTecladoVisivel(true);
+
+      setTimeout(() => {
+        scrollRef.current?.scrollToEnd({
+          animated: true,
+        });
+      }, 150);
+    });
+
+    const ocultar = Keyboard.addListener(eventoOcultar, () => {
+      setTecladoVisivel(false);
+    });
+
+    return () => {
+      mostrar.remove();
+      ocultar.remove();
+    };
+  }, []);
 
   // ==========================================
   // ROLAGEM AUTOMÁTICA
@@ -69,10 +103,10 @@ export default function Chatbot() {
       scrollRef.current?.scrollToEnd({
         animated: true,
       });
-    }, 100);
+    }, 150);
 
     return () => clearTimeout(timer);
-  }, [mensagens, carregando]);
+  }, [mensagens, carregando, tecladoVisivel]);
 
   // ==========================================
   // VOLTAR
@@ -113,10 +147,38 @@ export default function Chatbot() {
     setCarregando(true);
 
     try {
+      // ======================================
+      // 1. BUSCAR HISTÓRICO DA CONVERSA
+      // ======================================
+
       const historico = mensagens.map((item) => ({
         role: item.role,
         content: item.content,
       }));
+
+      // ======================================
+      // 2. CONSULTAR O SQLITE
+      // ======================================
+
+      let dadosSaude = null;
+
+      try {
+        dadosSaude = await buscarContextoChatbot();
+
+        console.log(
+          'Contexto do SQLite:',
+          JSON.stringify(dadosSaude, null, 2)
+        );
+      } catch (erroBanco) {
+        console.error(
+          'Erro ao consultar SQLite:',
+          erroBanco
+        );
+      }
+
+      // ======================================
+      // 3. ENVIAR PARA O BACKEND
+      // ======================================
 
       const resposta = await fetch(API_URL, {
         method: 'POST',
@@ -126,8 +188,13 @@ export default function Chatbot() {
         body: JSON.stringify({
           mensagem: mensagemTexto,
           historico,
+          dadosSaude,
         }),
       });
+
+      // ======================================
+      // 4. PROCESSAR RESPOSTA
+      // ======================================
 
       const dados = await resposta.json();
 
@@ -141,6 +208,10 @@ export default function Chatbot() {
         throw new Error('Resposta não encontrada.');
       }
 
+      // ======================================
+      // 5. ADICIONAR RESPOSTA DA SUNNY
+      // ======================================
+
       setMensagens((anterior) => [
         ...anterior,
         {
@@ -152,7 +223,10 @@ export default function Chatbot() {
       ]);
 
     } catch (erro) {
-      console.error('Erro ao conversar com Sunny:', erro);
+      console.error(
+        'Erro ao conversar com Sunny:',
+        erro
+      );
 
       setMensagens((anterior) => [
         ...anterior,
@@ -224,7 +298,7 @@ export default function Chatbot() {
 
         <KeyboardAvoidingView
           style={styles.conteudoPrincipal}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           keyboardVerticalOffset={0}
         >
 
@@ -233,6 +307,11 @@ export default function Chatbot() {
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.scrollContent}
+            onContentSizeChange={() => {
+              scrollRef.current?.scrollToEnd({
+                animated: true,
+              });
+            }}
           >
 
             {/* APRESENTAÇÃO */}
@@ -377,7 +456,11 @@ export default function Chatbot() {
           <View
             style={[
               styles.compositorArea,
-              { paddingBottom: Math.max(insets.bottom, 12) },
+              {
+                paddingBottom: tecladoVisivel
+                  ? 8
+                  : Math.max(insets.bottom, 12),
+              },
             ]}
           >
 
@@ -392,6 +475,13 @@ export default function Chatbot() {
                 value={texto}
                 onChangeText={setTexto}
                 maxLength={2000}
+                onFocus={() => {
+                  setTimeout(() => {
+                    scrollRef.current?.scrollToEnd({
+                      animated: true,
+                    });
+                  }, 200);
+                }}
               />
 
               <TouchableOpacity
@@ -443,8 +533,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
 
-  // NAVBAR SUPERIOR
-
   topSafeArea: {
     backgroundColor: 'rgba(255,255,255,0.92)',
     borderBottomLeftRadius: 22,
@@ -464,7 +552,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 17,
-    backgroundColor: C.fundo,
+    backgroundColor: '#C9C3E6',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 13,
@@ -486,8 +574,6 @@ const styles = StyleSheet.create({
     marginTop: 3,
   },
 
-  // CONTEÚDO
-
   conteudoPrincipal: {
     flex: 1,
   },
@@ -497,8 +583,6 @@ const styles = StyleSheet.create({
     paddingTop: 25,
     paddingBottom: 20,
   },
-
-  // APRESENTAÇÃO
 
   apresentacao: {
     alignItems: 'center',
@@ -541,8 +625,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 9,
   },
-
-  // MENSAGENS
 
   mensagemArea: {
     marginBottom: 25,
@@ -619,8 +701,6 @@ const styles = StyleSheet.create({
     color: C.branco,
   },
 
-  // CARREGAMENTO
-
   carregandoArea: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -632,8 +712,6 @@ const styles = StyleSheet.create({
     color: C.secundario,
     fontSize: 11,
   },
-
-  // SUGESTÕES
 
   sugestoesArea: {
     marginBottom: 20,
@@ -668,8 +746,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  // AVISO
-
   aviso: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -686,8 +762,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 17,
   },
-
-  // CAMPO DE MENSAGEM
 
   compositorArea: {
     backgroundColor: 'rgba(255,255,255,0.96)',
